@@ -15,7 +15,8 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY,
-    password TEXT NOT NULL
+    password TEXT NOT NULL,
+    admin INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
@@ -40,6 +41,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS jobs_by_user ON jobs(username, id DESC);
   CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs(status, id);
 `);
+
+const userColumns = db.prepare('PRAGMA table_info(users)').all();
+if (!userColumns.some(column => column.name === 'admin')) {
+  db.exec('ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0');
+}
 
 db.prepare(`
   UPDATE jobs
@@ -76,6 +82,23 @@ export function listJobs(username) {
 
 export function queuedJobs() {
   return db.prepare(`SELECT id, size, tolerance FROM jobs WHERE status = 'queued' ORDER BY id`).all();
+}
+
+export function activeJobs() {
+  return db.prepare(`
+    SELECT id, username, status, progress, worker, startedAt
+    FROM jobs WHERE status IN ('queued', 'running') ORDER BY id
+  `).all();
+}
+
+export function averageDuration() {
+  const { duration } = db.prepare(`
+    SELECT AVG(duration) AS duration FROM (
+      SELECT finishedAt - startedAt AS duration FROM jobs
+      WHERE status = 'done' ORDER BY id DESC LIMIT 20
+    )
+  `).get();
+  return Math.max(2000, duration ?? 8000);
 }
 
 export function startJob(id, worker) {
